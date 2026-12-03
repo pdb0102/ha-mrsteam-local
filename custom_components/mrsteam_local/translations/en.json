@@ -102,6 +102,9 @@
           "heating": "Heating",
           "off": "Off"
         }
+      },
+      "room_temperature": {
+        "name": "Room temperature"
       }
     },
     "switch": {

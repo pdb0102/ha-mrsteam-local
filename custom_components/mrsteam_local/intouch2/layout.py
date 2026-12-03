@@ -59,7 +59,9 @@ ERRORS = 0x0110  # 2: error flags
 JUMPERS = 0x0112  # 1
 UNIT_MAX_MINUTES = 0x0113  # 2: the unit's most minutes
 KEYPAD = 0x0115  # 1
-ROOM_TEMPERATURE = 0x0116  # 2
+# 2: the room temperature at 0x0128 again, rounded to a whole °F and about
+# 5 °F higher (G: "room temperature"). Used only to recognize the placeholders.
+ROOM_TEMPERATURE_ROUNDED = 0x0116
 VERSIONS = 0x0119  # 0x0119-0x0124: boot and core versions, pack type
 VERSIONS_LENGTH = 12
 CORE_ID = 0x011F  # 2: 90 on the reference unit ("MrSteam 90")
@@ -69,7 +71,10 @@ PACK_TYPE_AT = 0x011D  # 1: pack type, 13 (PACK_TYPE) for MrSt
 STRUCTURE_VERSIONS_AT = 0x0123  # 2: config and status structure versions, 3 and 3
 MINUTES_LEFT = 0x0125  # 2
 OUTPUTS = 0x0127  # 1: bit 0 drain held shut, 1 aroma, 2 heater, 3 fill valve, 4 chroma
-K1000_TEMPERATURE = 0x0128  # 2
+# 2: the room temperature measured by the wall control, tenths of a °F above
+# 32 (G: "K1000 temperature"). Live only during a session, once someone has
+# pressed a button at the control; placeholders otherwise.
+ROOM_TEMPERATURE = 0x0128
 
 UNIT_MIN_TEMPERATURE = 0x000B  # 2, config block
 UNIT_MAX_TEMPERATURE = 0x000D  # 2, config block
@@ -100,6 +105,12 @@ OUT_CHROMA = 1 << 4
 # What the unit puts back at every off (seen).
 UNIT_DEFAULT_MINUTES = 20
 UNIT_DEFAULT_TEMPERATURE = 780
+
+# What the two room temperature words hold whenever the wall control has no
+# live reading (seen): 0x0128 = 450 (77 °F, 25.0 °C) and 0x0116 = 500
+# (82 °F, 27.8 °C). Only the pair means "no reading".
+ROOM_TEMPERATURE_PLACEHOLDER = 450
+ROOM_TEMPERATURE_ROUNDED_PLACEHOLDER = 500
 
 # The lowest session length that may be written.
 MIN_MINUTES = 2
@@ -186,11 +197,11 @@ BYTE_TABLE: tuple[Field, ...] = (
     ),
     Field(KEYPAD, 1, "keypad type", "G", "diagnostics only", "never"),
     Field(
-        ROOM_TEMPERATURE,
+        ROOM_TEMPERATURE_ROUNDED,
         2,
-        "room temperature (constant on the reference unit)",
-        "G",
-        "not used",
+        "room temperature: 0x0128 rounded to a whole °F, about 5 °F higher; 500 when no reading",
+        "G, seen",
+        "recognizing the placeholders",
         "never",
     ),
     Field(
@@ -213,11 +224,11 @@ BYTE_TABLE: tuple[Field, ...] = (
         "never",
     ),
     Field(
-        K1000_TEMPERATURE,
+        ROOM_TEMPERATURE,
         2,
-        "K1000 temperature (constant on the reference unit)",
-        "G",
-        "not used",
+        "room temperature at the wall control (G: K1000 temperature); 450 when no reading",
+        "G, seen",
+        "room temperature sensor",
         "never",
     ),
     Field(
@@ -372,6 +383,9 @@ class Status:
     versions: bytes
     unit_min_temperature: int | None  # raw; None while the config block is unknown
     unit_max_temperature: int | None
+    # raw; None while the wall control has no live reading (the placeholders),
+    # or while the bytes are not known yet
+    room_temperature: int | None
 
     @property
     def steam_on(self) -> bool:
@@ -446,6 +460,26 @@ def _word(memory: Mapping[int, int], address: int) -> int:
     return memory.get(address, 0) << 8 | memory.get(address + 1, 0)
 
 
+def _room_temperature(memory: Mapping[int, int]) -> int | None:
+    """The wall control's room temperature (raw), or None when there is no reading.
+
+    The unit shows "no reading" by holding both words at their placeholders
+    (0x0128 = 450 and 0x0116 = 500). One of them alone is no sign: 450 can be a
+    real reading. Until both words are known, the placeholders cannot be told
+    apart from a reading, so there is none either.
+    """
+    words = (ROOM_TEMPERATURE, ROOM_TEMPERATURE_ROUNDED)
+    if any(address + i not in memory for address in words for i in (0, 1)):
+        return None
+    reading = _word(memory, ROOM_TEMPERATURE)
+    if (
+        reading == ROOM_TEMPERATURE_PLACEHOLDER
+        and _word(memory, ROOM_TEMPERATURE_ROUNDED) == ROOM_TEMPERATURE_ROUNDED_PLACEHOLDER
+    ):
+        return None
+    return reading
+
+
 def decode(memory: Mapping[int, int], *, config_known: bool = True) -> Status:
     """Decode the blocks from a memory map (address → byte)."""
     return Status(
@@ -466,6 +500,7 @@ def decode(memory: Mapping[int, int], *, config_known: bool = True) -> Status:
         versions=bytes(_byte(memory, VERSIONS + i) for i in range(VERSIONS_LENGTH)),
         unit_min_temperature=_word(memory, UNIT_MIN_TEMPERATURE) if config_known else None,
         unit_max_temperature=_word(memory, UNIT_MAX_TEMPERATURE) if config_known else None,
+        room_temperature=_room_temperature(memory),
     )
 
 

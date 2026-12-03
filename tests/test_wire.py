@@ -211,3 +211,8 @@ def test_numbers_must_fit() -> None:
 )
 def test_mac_forms(text: str) -> None:
     assert wire.normalize_mac(text) == "00:00:5e:00:53:01"
+
+
+def test_the_real_read_has_no_room_temperature() -> None:
+    """Taken with the steam off: both room temperature words hold their placeholders."""
+    assert layout.decode(_real_memory()).room_temperature is None

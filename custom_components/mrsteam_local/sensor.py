@@ -1,4 +1,4 @@
-"""Minutes left, phase, firmware."""
+"""Minutes left, phase, room temperature, firmware."""
 
 from __future__ import annotations
 
@@ -9,8 +9,9 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
+    SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfTime
+from homeassistant.const import EntityCategory, UnitOfTemperature, UnitOfTime
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -26,7 +27,7 @@ PARALLEL_UPDATES = 0
 class MrSteamSensorDescription(SensorEntityDescription):
     """A sensor and how to read it from the status."""
 
-    value: Callable[[Status], str | int]
+    value: Callable[[Status], str | int | float | None]
 
 
 SENSORS: tuple[MrSteamSensorDescription, ...] = (
@@ -43,6 +44,22 @@ SENSORS: tuple[MrSteamSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=list(layout.PHASES),
         value=lambda status: status.phase,
+    ),
+    MrSteamSensorDescription(
+        # The wall control's own reading. The unit has one only during a
+        # session, once someone has pressed a button at the control, and drops
+        # it about a second after every off: unknown the rest of the time.
+        key="room_temperature",
+        translation_key="room_temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        state_class=SensorStateClass.MEASUREMENT,
+        native_unit_of_measurement=UnitOfTemperature.FAHRENHEIT,
+        suggested_display_precision=1,
+        value=lambda status: (
+            None
+            if status.room_temperature is None
+            else round(layout.raw_to_fahrenheit(status.room_temperature), 1)
+        ),
     ),
     MrSteamSensorDescription(
         key="firmware",
@@ -76,6 +93,6 @@ class MrSteamSensor(MrSteamEntity, SensorEntity):
         self.entity_description = description
 
     @property
-    def native_value(self) -> str | int:
-        """The value from the status."""
+    def native_value(self) -> str | int | float | None:
+        """The value from the status; None when it is not known."""
         return self.entity_description.value(self.coordinator.data)

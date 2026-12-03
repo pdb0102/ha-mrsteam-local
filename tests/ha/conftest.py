@@ -29,6 +29,7 @@ MINUTES = "number.steam_shower_minutes"
 TEMPERATURE = "number.steam_shower_target_temperature"
 MINUTES_LEFT = "sensor.steam_shower_minutes_left"
 PHASE = "sensor.steam_shower_phase"
+ROOM_TEMPERATURE = "sensor.steam_shower_room_temperature"
 FIRMWARE = "sensor.steam_shower_firmware"
 WATER = "binary_sensor.steam_shower_water"
 AUTOFLUSH = "binary_sensor.steam_shower_autoflush_pending"
@@ -42,6 +43,7 @@ ALL_ENTITIES = {
     TEMPERATURE,
     MINUTES_LEFT,
     PHASE,
+    ROOM_TEMPERATURE,
     FIRMWARE,
     WATER,
     AUTOFLUSH,

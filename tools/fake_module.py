@@ -16,6 +16,16 @@ What it does:
   780 at off, the drain held shut after off and released after a delay.
 * **Wall-control events**: ``wall_start``, ``wall_stop``, ``wall_aroma``,
   ``wall_chroma``, ``wall_set``, ``wall_button``.
+* **The room temperature at the wall control**: 0x0128 (tenths of a °F above
+  32) and 0x0116 (the same plus about 5 °F, rounded to a whole °F) hold the
+  placeholders 450 and 500, except during a session in which a button has
+  been pressed at the control (``wall_start``, ``wall_set``, ``wall_button``,
+  and ``wall_aroma`` or ``wall_chroma`` while on): the control is then
+  "engaged" (``control_engaged``). While it is, 0x0128 shows ``room_reading``
+  (set it with ``set_room_temperature``) and 0x0116 =
+  round((0x0128 + 50) / 10) * 10. About a second after every off
+  (``room_reset_delay``) both go back to the placeholders. A session started
+  by a write stays at the placeholders until someone presses a button.
 * **The TempoFlex rule**: a remote start that nobody continues at the control
   ends after 10 minutes; remote starts are then refused for 30 minutes,
   unless someone starts at the docked control. A refused start is answered
@@ -78,9 +88,13 @@ CHUNK = 39
 STEAM, AROMA, CHROMA, MINUTES, TARGET = 0x0100, 0x0102, 0x0103, 0x0105, 0x0108
 FLAGS, HEATER_STATE, ERRORS, MINUTES_LEFT, OUTPUTS = 0x010D, 0x010F, 0x0110, 0x0125, 0x0127
 UNIT_MAX_MINUTES, UNIT_MIN_TEMPERATURE, UNIT_MAX_TEMPERATURE = 0x0113, 0x000B, 0x000D
+ROOM_ROUNDED, ROOM = 0x0116, 0x0128
 WATER, MASTER = 1 << 4, 1 << 6
 DRAIN, OUT_AROMA, HEATER, FILL, OUT_CHROMA = 1, 1 << 1, 1 << 2, 1 << 3, 1 << 4
 DEFAULT_MINUTES, DEFAULT_TEMPERATURE = 20, 780
+# The room temperature words while the wall control has no reading.
+ROOM_PLACEHOLDER, ROOM_ROUNDED_PLACEHOLDER = 450, 500
+DEFAULT_ROOM_READING = 470  # 79 °F, 26.1 °C
 
 # The fake's own allow-list, kept apart from the library's: address → size.
 ALLOWED = {STEAM: 1, AROMA: 1, CHROMA: 1, MINUTES: 2, TARGET: 2}
@@ -158,6 +172,7 @@ class Session:
     fill_until: float
     next_blip: float
     blip_until: float = -1.0
+    control_used: bool = False  # a button was pressed at the control
 
 
 class _Protocol(asyncio.DatagramProtocol):
@@ -192,6 +207,7 @@ class FakeModule:
         chroma_reaches_generator: bool = True,
         drain_pending_at_start: bool = False,
         whole_fahrenheit_only: bool = False,
+        room_reset_delay: float = 1.0,
     ) -> None:
         if host not in ("127.0.0.1", "::1"):
             raise ValueError("the stand-in module listens on loopback only")
@@ -215,6 +231,8 @@ class FakeModule:
         self.push_timeout = push_timeout
         self.chroma_reaches_generator = chroma_reaches_generator
         self.whole_fahrenheit_only = whole_fahrenheit_only
+        self.room_reset_delay = room_reset_delay
+        self.room_reading = DEFAULT_ROOM_READING
         self.spa_id = b"SPA" + mac.encode("ascii")
 
         self.memory = bytearray(0x200)
@@ -253,6 +271,7 @@ class FakeModule:
         self.session: Session | None = None
         self.lockout_until: float | None = None
         self._drain_release_at: float | None = None
+        self._room_reset_at: float | None = None
         self._rng = random.Random(seed)
         self._transport: asyncio.DatagramTransport | None = None
         self._ticker: asyncio.Task[None] | None = None
@@ -332,6 +351,11 @@ class FakeModule:
         return self.memory[STEAM] != 0
 
     @property
+    def control_engaged(self) -> bool:
+        """A session runs and a button was pressed at the control during it."""
+        return self.session is not None and self.session.control_used
+
+    @property
     def locked_out(self) -> bool:
         """Remote starts are refused now (TempoFlex rule)."""
         return self.lockout_until is not None and self.now() < self.lockout_until
@@ -347,6 +371,8 @@ class FakeModule:
             self._set_word(TARGET, temperature)
         if not self.steam_on:
             self._start_session(remote=False, keep_values=minutes is not None)
+        if self.session is not None:
+            self.session.control_used = True  # ON is a press at the control too
         self._tick()
 
     def wall_stop(self) -> None:
@@ -384,6 +410,14 @@ class FakeModule:
         self._continue()
         self._tick()
 
+    def set_room_temperature(self, raw: int) -> None:
+        """What the control's sensor measures (tenths of a °F above 32).
+
+        The unit shows it only while the control is engaged.
+        """
+        self.room_reading = raw
+        self._tick()
+
     def set_errors(self, word: int) -> None:
         """Set the error flags (0x0110-0x0111)."""
         self._set_word(ERRORS, word)
@@ -392,6 +426,7 @@ class FakeModule:
     def _continue(self) -> None:
         if self.session is not None:
             self.session.continued = True
+            self.session.control_used = True
 
     # -- faults ------------------------------------------------------------------------------------
 
@@ -447,6 +482,7 @@ class FakeModule:
         self.memory[FLAGS] |= WATER
         self.memory[OUTPUTS] = DRAIN
         self._drain_release_at = at + self.autoflush_delay
+        self._room_reset_at = at + self.room_reset_delay
         if reason == "warm-up":
             self.lockout_until = at + 1800
         self.session = None
@@ -496,7 +532,21 @@ class FakeModule:
             self.memory[OUTPUTS] &= ~DRAIN & 0xFF
             self.memory[FLAGS] &= ~WATER & 0xFF
             self._drain_release_at = None
+        self._show_room_temperature(now)
         self._flush()
+
+    def _show_room_temperature(self, now: float) -> None:
+        if self.control_engaged:
+            self._room_reset_at = None
+            reading = self.room_reading
+            self._set_word(ROOM, reading)
+            self._set_word(ROOM_ROUNDED, round((reading + 50) / 10) * 10)
+            return
+        if self._room_reset_at is not None and now < self._room_reset_at:
+            return  # the last reading stays for about a second after off
+        self._room_reset_at = None
+        self._set_word(ROOM, ROOM_PLACEHOLDER)
+        self._set_word(ROOM_ROUNDED, ROOM_ROUNDED_PLACEHOLDER)
 
     # -- the datagrams ------------------------------------------------------------------------------
 

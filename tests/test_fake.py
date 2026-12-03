@@ -408,3 +408,114 @@ async def test_ignore_next_writes_and_the_hook(fake: FakeModule, raw: Raw) -> No
     await raw.ask(fake, spack(STEAM, 1, 1), b"PACKS")
     assert fake.steam_on
     assert seen == [(STEAM, 1)], "the hook runs only for writes the module took"
+
+
+# -- the room temperature at the wall control -------------------------------------------------------
+
+ROOM_ROUNDED, ROOM = 0x0116, 0x0128
+PLACEHOLDERS = (450, 500)
+
+
+def room(module: FakeModule) -> tuple[int, int]:
+    """The two room temperature words: 0x0128, then 0x0116."""
+    return module.word(ROOM), module.word(ROOM_ROUNDED)
+
+
+def pushed_onto(memory: bytes, raw: Raw) -> bytearray:
+    """`memory` with every STATP entry the peer received applied to it."""
+    result = bytearray(memory)
+    for data in raw.data():
+        if data.startswith(b"STATP"):
+            for i in range(data[5]):
+                entry = data[6 + 4 * i : 10 + 4 * i]
+                address = int.from_bytes(entry[:2], "big")
+                result[address : address + 2] = entry[2:]
+    return result
+
+
+async def test_room_temperature_placeholders_by_default(fake: FakeModule) -> None:
+    assert room(fake) == PLACEHOLDERS
+    fake.set_room_temperature(523)
+    fake.wall_button()
+    assert room(fake) == PLACEHOLDERS, "no session: no reading"
+
+
+async def test_room_temperature_needs_a_press_during_the_session(
+    fake: FakeModule, raw: Raw
+) -> None:
+    await raw.ask(fake, b"APING", b"APING")
+    fake.wall_button()  # before the session: does not count
+    await raw.ask(fake, spack(STEAM, 1, 1), b"PACKS")
+    fake.advance(300)
+    assert fake.steam_on
+    assert not fake.control_engaged
+    assert room(fake) == PLACEHOLDERS, "a start by a write alone shows no reading"
+    fake.wall_set(temperature=790)
+    assert fake.control_engaged
+    assert room(fake) == (470, 520)
+
+
+@pytest.mark.parametrize("press", ["wall_start", "wall_set", "wall_button", "wall_aroma"])
+async def test_any_button_engages_the_control(fake: FakeModule, raw: Raw, press: str) -> None:
+    await raw.ask(fake, b"APING", b"APING")
+    await raw.ask(fake, spack(STEAM, 1, 1), b"PACKS")
+    assert room(fake) == PLACEHOLDERS
+    getattr(fake, press)()
+    assert fake.control_engaged
+    assert room(fake) == (470, 520)
+
+
+@pytest.mark.parametrize(
+    ("reading", "rounded"), [(470, 520), (486, 540), (523, 570), (551, 600), (450, 500)]
+)
+async def test_the_rounded_word_follows_the_reading(
+    fake: FakeModule, reading: int, rounded: int
+) -> None:
+    fake.wall_start()
+    fake.set_room_temperature(reading)
+    assert room(fake) == (reading, rounded)
+
+
+async def test_room_temperature_changes_are_pushed(fake: FakeModule, raw: Raw) -> None:
+    await raw.ask(fake, b"APING", b"APING")
+    fake.wall_start()
+    await asyncio.sleep(0.1)
+    before = bytes(fake.memory)
+    raw.inbox.clear()
+    fake.set_room_temperature(486)
+    await wait_for(lambda: any(d.startswith(b"STATP") for d in raw.data()))
+    after = pushed_onto(before, raw)
+    assert int.from_bytes(after[ROOM : ROOM + 2], "big") == 486
+    assert int.from_bytes(after[ROOM_ROUNDED : ROOM_ROUNDED + 2], "big") == 540
+
+
+async def test_placeholders_about_a_second_after_off(fake: FakeModule, raw: Raw) -> None:
+    await raw.ask(fake, b"APING", b"APING")
+    fake.wall_start()
+    fake.set_room_temperature(551)
+    assert room(fake) == (551, 600)
+    fake.wall_stop()
+    assert room(fake) == (551, 600), "kept for about a second"
+    fake.advance(0.5)
+    assert room(fake) == (551, 600)
+    before = bytes(fake.memory)
+    raw.inbox.clear()
+    fake.advance(0.6)
+    assert room(fake) == PLACEHOLDERS
+    await wait_for(lambda: any(d.startswith(b"STATP") for d in raw.data()))
+    after = pushed_onto(before, raw)
+    assert int.from_bytes(after[ROOM : ROOM + 2], "big") == 450
+    assert int.from_bytes(after[ROOM_ROUNDED : ROOM_ROUNDED + 2], "big") == 500
+    # The next session starts without a reading again.
+    await raw.ask(fake, spack(STEAM, 1, 1), b"PACKS")
+    fake.advance(5)
+    assert room(fake) == PLACEHOLDERS
+
+
+async def test_placeholders_after_the_timer_ends_the_session(fake: FakeModule) -> None:
+    fake.wall_start(minutes=10)
+    fake.set_room_temperature(523)
+    assert room(fake) == (523, 570)
+    fake.advance(600 + 2)
+    assert not fake.steam_on
+    assert room(fake) == PLACEHOLDERS

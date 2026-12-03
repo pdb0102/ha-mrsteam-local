@@ -81,11 +81,11 @@ The status block starts at 0x0100 and is 82 bytes long; the config block starts 
 | 0x0112 | 1 | "jumpers"; meaning unknown | G | diagnostics only | never |
 | 0x0113 | 2 | the unit's most minutes (60 on the reference unit) | G, read | caps the minutes ceiling | never |
 | 0x0115 | 1 | keypad type | G | diagnostics only | never |
-| 0x0116 | 2 | "room temperature": constant 27.8 °C on the reference unit so far, but the control holding the sensor was never in a warm room during our tests; open | G | not used | never |
+| 0x0116 | 2 | room temperature again: the reading at 0x0128, about 5 °F higher and rounded to a whole °F. Seen as (0x0128, 0x0116): (470, 520), (486, 540), (523, 570), (551, 600), which fits 0x0116 = round((0x0128 + 50) / 10) × 10 (an observation on one unit, not a documented rule). 500 (27.8 °C) whenever there is no reading | G, seen | recognizing "no reading" (section 6) | never |
 | 0x0119–0x0124 | | 0x0119–0x011A boot ID (word), 0x011B boot revision, 0x011C boot release; 0x011D pack type (13); 0x011F–0x0120 **core ID (word; 90 here)**, 0x0121 core revision (11), 0x0122 core release (0): "MrSteam 90 v11.0"; 0x0123–0x0124 config and status library versions (3, 3) | G, read | firmware sensor | never |
 | 0x0125 | 2 | minutes left | G, seen | minutes-left sensor | never |
 | 0x0127 | 1 | outputs: bit 0 drain held shut, bit 1 aroma, bit 2 heater, bit 3 fill valve, bit 4 chroma | G, seen | phase and AutoFlush sensors | never |
-| 0x0128 | 2 | "K1000 temperature": constant 25.0 °C | G | not used | never |
+| 0x0128 | 2 | room temperature, measured by the sensor in the wall control (on the reference unit, the TempoFlex), in tenths of a °F above 32 like the target temperature. Gecko's layout calls it the "K1000 temperature". Live only while a session runs and someone has pressed a button on the control during it; pushed every few seconds while it changes. 450 (25.0 °C) whenever there is no reading | G, seen | room temperature sensor | never |
 | 0x0000–0x0011 | 18 | config: two stored programs, units, **minimum (0x000B) and maximum (0x000D) temperature**, valve types | G, read | min and max cap the temperature ceiling | **never; the config block is not written** |
 
 **Hard caps, in code only**: **60 minutes and 115 °F (46.1 °C, raw 830)**. At 120 °F the unit sounds a 90 dB alarm. No setting can go above the caps, whatever the unit reports about itself; anyone who wants more has to change the code. The caps are checked on the raw value, after every conversion and rounding.
@@ -102,13 +102,21 @@ The status block starts at 0x0100 and is 82 bytes long; the config block starts 
 | `number.steam_shower_target_temperature` | Temperature device class. Its native unit follows Home Assistant's unit system, so nothing is converted twice: **°C in 0.5 ° steps** (raw = round(°C × 18); a service call may set any value to one decimal), or °F in 1 ° steps (raw = (°F − 32) × 10). Values are rounded to the nearest; the hard cap is checked on the raw value. | enabled |
 | `sensor.steam_shower_minutes_left` | Counts down; 0 when off | enabled |
 | `sensor.steam_shower_phase` | `off`, `filling`, `heating`, `at_temperature`, `drain_pending`. Not yet seen: `at_temperature` (heater off while running). | enabled |
+| `sensor.steam_shower_room_temperature` | The wall control's room temperature (0x0128). Temperature device class, state class measurement, native unit °F (raw ÷ 10 + 32), one decimal; Home Assistant converts it for metric users. Unknown whenever the unit has no reading (below). | enabled |
 | `binary_sensor.steam_shower_water` | Water in the generator | enabled |
 | `binary_sensor.steam_shower_autoflush_pending` | On while the steam is off and the drain is still held shut. With AutoFlush, the drain opens **exactly two hours after off** (measured on the reference unit), and the generator is empty about 20 s later. | enabled |
 | `binary_sensor.steam_shower_problem` | On when any error flag is set; an attribute names which | enabled |
 | `switch.steam_shower_aroma`, `switch.steam_shower_chroma` | The requests for an aroma pump and a chroma light. Available only while the steam is on, as on the wall control. | **disabled** |
 | `sensor.steam_shower_firmware` | For example, "MrSteam 90 v11.0" (diagnostic) | enabled |
 
-Not in v1: room temperature, pause, stored programs, and the clock. For room temperature, we don't yet know whether 0x0116 is live; a test with the control inside the enclosure will tell. The byte table keeps all four, so adding them later is a small job.
+Not in v1: pause, stored programs, and the clock. The byte table keeps all three, so adding them later is a small job.
+
+**Room temperature.** The temperature sensor is in the wall control, and the unit reports its reading in two places: 0x0128 in tenths of a °F above 32, like the target temperature, and 0x0116, the same reading about 5 °F higher and rounded to a whole °F. The entity shows 0x0128; 0x0116 is used only to recognize "no reading". What we saw on the reference unit:
+- The unit has a reading only while a session is running **and** someone has pressed a button on the control during that session (any button) - this behavior might be specific to the wireless TempoFlex, a wired control might always report; untested. A session started from Home Assistant stayed without a reading for all of its 6 minutes. In another session, the reading appeared at the first press of the temperature button.
+- About one second after every off, the reading is gone again.
+- Whenever there is no reading, both words hold fixed placeholders: 450 at 0x0128 (25.0 °C) and 500 at 0x0116 (27.8 °C). (The same values were observed by another Mr. Steam user in a bug report on the Gecko integration).
+
+So the sensor is unknown whenever 0x0128 is 450 **and** 0x0116 is 500, and before both are known. Either value alone is no sign, because either can be part of a real reading. A real reading of exactly 77.0 °F (450) would come with 0x0116 = 500 too, so it shows as unknown for as long as the reading stays there. In practice, the sensor is unknown whenever the steam is off, and during any session in which nobody has touched the control yet. That includes every session started from Home Assistant, until someone presses a button.
 
 **Minutes and temperature while off.** The unit resets both to its own defaults every time the steam goes off (20 min, 43.3 °C), and writes while off are untested. So while the steam is off, the two numbers hold the values for the next session in Home Assistant, kept across restarts. They start at the ceiling or the unit's default, whichever is lower. While the steam is on, the numbers show and change the unit's live values. **Raising or lowering a running session's minutes or temperature is allowed whether or not "may start" is on** (someone in the shower may ask by voice), always within the ceilings. "May start" governs only turning the steam on.
 
@@ -180,6 +188,7 @@ Why these defaults: 15 minutes is the upper end of the manual's advice, and 43.3
   - **Protocol:** the ping gate, FILES, chunked STATV, STATP with STATQ, SPACK with PACKS.
   - **A session timeline, which can run faster than real time:** filling for about 55 s, refill blips every 25–30 s, a minute countdown, the reset to defaults at off, and the drain held shut and then released after a delay.
   - **Wall-control events:** start, stop, and the aroma and chroma buttons.
+  - **The room temperature:** the placeholders by default; a reading (set by the test, with 0x0116 derived from it by the formula in section 5) once a button is pressed at the control during a session; the placeholders again about a second after every off.
   - **The TempoFlex rule:** an untouched remote start ends after 10 minutes, and remote starts are then refused for 30 minutes.
   - **Faults:** loss (including one lost chunk of a read), delay, pushes that stop silently, unknown structure files, writes that get no answer, and a module restart that forgets its clients.
 - **Library tests:**
@@ -210,5 +219,5 @@ Why these defaults: 15 minutes is the upper end of the manual's advice, and 43.3
 - How the TempoFlex's 10-minute rule shows in the bytes, and whether it applies to local starts (section 6).
 - Whether the unit accepts a target temperature that is not a whole °F (a raw value that is not a multiple of 10; the app and the wall only send whole °F). The read-back after each write shows it. If the unit does not, write the nearest whole °F.
 - Whether a minutes write during a session restarts the countdown or only changes the session length (the 2026-12-01 numbers suggest minutes left = new length − time run).
-- Whether the room temperature is anywhere in the module's memory. A full read during the next test session will tell.
+- **Settled 2026-12-02:** the room temperature is in the module's memory. It comes from the sensor in the wall control and is at 0x0128 (tenths of a °F) and, rounded and about 5 °F higher, at 0x0116. The unit reports it only while a session runs and someone has pressed a button on the control during it; otherwise both hold placeholders (450 and 500). See section 6.
 - **Settled 2026-12-02:** AutoFlush opens the drain exactly two hours after off; the generator is empty about 20 s later.

@@ -25,7 +25,8 @@ Gecko's in.touch2 protocol on UDP port 10022 on the local network, with no login
 SteamLinx app uses the same protocol, but goes through Gecko's relay server.
 
 This integration speaks that protocol directly. Home Assistant sees the steam session
-(on or off, minutes left, phase, water, problems) as soon as the module pushes a change.
+(on or off, minutes left, phase, water, problems, and the room temperature ) as soon as
+the module pushes a change.
 It can stop a session, change a running session within limits you set, and, if you allow
 it, start one.
 
@@ -107,11 +108,26 @@ For a device named "Steam Shower":
 | `number.steam_shower_target_temperature` | Target temperature, up to your limit. Depending on how your Home Assistant is set, it is in °C in 0.5 ° steps (a service call can set any value to one decimal) or in °F in 1 ° steps. |
 | `sensor.steam_shower_minutes_left` | Counts down; 0 when the steam is off. |
 | `sensor.steam_shower_phase` | `off`, `filling`, `heating`, `at_temperature`, or `drain_pending`. We haven't seen `at_temperature` (heater off while a session runs) yet. |
+| `sensor.steam_shower_room_temperature` | The room temperature, from the sensor in the wall control. It might show "unknown"; see below. |
 | `binary_sensor.steam_shower_water` | Water in the generator. |
 | `binary_sensor.steam_shower_autoflush_pending` | On while the steam is off and the drain is still held shut. With AutoFlush, the drain opens exactly two hours after the steam goes off (measured on the reference unit), and the generator is empty about 20 seconds later. |
 | `binary_sensor.steam_shower_problem` | On when any error flag is set; the attributes name the flags (power fail, Prr1-Prr4, H2O2, slave H2O2, key stuck, flash). |
 | `switch.steam_shower_aroma`, `switch.steam_shower_chroma` | The aroma and chroma requests. Available only while the steam is on. Disabled when you install the integration. |
 | `sensor.steam_shower_firmware` | For example, "MrSteam 90 v11.0". |
+
+**Room temperature.** The temperature sensor is in the wall control, so the reading is
+the temperature of the air around the control. On the TempoFlex, it only reports the
+temperature while a session is running and someone has pressed a button on the control
+during that session. The rest of the time, the sensor shows "unknown". Other controls might
+always report the temperature. You will see "unknown" whenever the steam is off,
+and also possibly during a session started from Home Assistant or the app, until
+someone uses the control. About a second after the steam goes off, the sensor goes
+back to "unknown".
+
+While the reading changes, the unit sends a new value every few seconds. Home Assistant
+shows it in °C or °F, depending on how it's set. One odd case: a reading of exactly 77.0 °F
+(25.0 °C) looks just like "no reading" to the integration, so it shows as "unknown" too. The
+[byte table](#byte-table-mrst-structure-version-3) explains why.
 
 **Minutes and temperature while the steam is off.** Every time the steam goes off, the
 unit puts back its own defaults (20 minutes, 43.3 °C). So while the steam is off, the two
@@ -228,17 +244,24 @@ The status block starts at 0x0100 and is 82 bytes long; the config block starts 
 | 0x0112 | 1 | "jumpers"; meaning unknown | G | diagnostics only | never |
 | 0x0113 | 2 | the unit's most minutes (60 on the reference unit) | G, read | caps the minutes limit | never |
 | 0x0115 | 1 | keypad type | G | diagnostics only | never |
-| 0x0116 | 2 | "room temperature": constant 27.8 °C on the reference unit, also while steaming | G | not used | never |
+| 0x0116 | 2 | room temperature again: the reading at 0x0128, about 5 °F higher and rounded to a whole °F (on the reference unit, 520 when 0x0128 was 470, and 600 when it was 551). 500 (27.8 °C) when there's no reading | G, seen | recognizing "no reading" | never |
 | 0x0119-0x0124 | 12 | 0x0119-0x011A boot ID (word), 0x011B boot revision, 0x011C boot release; 0x011D pack type (13); 0x011F-0x0120 core ID (word; 90 here), 0x0121 core revision (11), 0x0122 core release (0): "MrSteam 90 v11.0"; 0x0123-0x0124 config and status library versions (3, 3) | G, read | firmware sensor | never |
 | 0x0125 | 2 | minutes left | G, seen | minutes-left sensor | never |
 | 0x0127 | 1 | outputs: bit 0 drain held shut, bit 1 aroma, bit 2 heater, bit 3 fill valve, bit 4 chroma | G, seen | phase and AutoFlush sensors | never |
-| 0x0128 | 2 | "K1000 temperature": constant 25.0 °C | G | not used | never |
+| 0x0128 | 2 | room temperature, from the sensor in the wall control, in tenths of a °F above 32 like the target temperature (Gecko's layout calls it the "K1000 temperature"). Live only during a session in which someone has pressed a button on the control; 450 (25.0 °C) the rest of the time | G, seen | room temperature sensor | never |
 | 0x0000-0x0011 | 18 | config: two stored programs, units, minimum (0x000B) and maximum (0x000D) temperature, valve types | G, read | min and max cap the temperature limit | **never; the config block is not written** |
 
 The firmware sensor shows `MrSteam <core ID> v<core revision>.<core release>`. The
 problem sensor names the error flags as listed above. It shows a bit that has no name by
 its address and number (for example, "0x0111 bit 2"), and any bit that is set counts as
 a problem.
+
+The room temperature sensor shows 0x0128. Whenever the wall control has no reading, the
+unit holds 0x0128 at 450 and 0x0116 at 500, and the sensor shows "unknown" when it sees
+exactly that pair. Either value on its own can be a real reading. The catch is that a
+real reading of 77.0 °F (450) comes with 0x0116 at 500 as well, so that one reading
+shows as "unknown" too. 0x0116 itself isn't shown, because it only repeats 0x0128 less
+precisely.
 
 **Not known yet** (the first real test will tell): whether the unit takes a target
 temperature that isn't a whole °F. Most 0.5 °C steps aren't; 43.5 °C, for example, is

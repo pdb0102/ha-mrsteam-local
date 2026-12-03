@@ -195,3 +195,48 @@ def test_firmware_from_the_core_bytes() -> None:
     assert status.model == "MrSteam 300"
     assert status.software == "20.3"
     assert status.firmware == "MrSteam 300 v20.3"
+
+
+# -- the room temperature -------------------------------------------------------------------------
+
+
+def _room(reading: int, rounded: int) -> dict[int, int]:
+    """Memory with the two room temperature words: 0x0128 and 0x0116."""
+    memory: dict[int, int] = {}
+    for address, value in ((layout.ROOM_TEMPERATURE, reading), (0x0116, rounded)):
+        memory[address], memory[address + 1] = value >> 8, value & 0xFF
+    return memory
+
+
+def test_room_temperature_words() -> None:
+    assert layout.ROOM_TEMPERATURE == 0x0128
+    assert layout.ROOM_TEMPERATURE_ROUNDED == 0x0116
+    rows = {row.address: row for row in layout.BYTE_TABLE}
+    assert rows[0x0128].used_for == "room temperature sensor"
+    assert rows[0x0116].used_for == "recognizing the placeholders"
+
+
+def test_the_placeholder_pair_is_no_reading() -> None:
+    """0x0128 = 450 with 0x0116 = 500: the wall control has no reading."""
+    assert layout.decode(_room(450, 500)).room_temperature is None
+
+
+@pytest.mark.parametrize(("reading", "rounded"), [(470, 520), (486, 540), (523, 570), (551, 600)])
+def test_room_temperature_readings_seen_on_the_reference_unit(reading: int, rounded: int) -> None:
+    status = layout.decode(_room(reading, rounded))
+    assert status.room_temperature == reading
+    assert rounded == round((reading + 50) / 10) * 10
+
+
+@pytest.mark.parametrize(("reading", "rounded"), [(450, 510), (455, 500), (449, 500)])
+def test_only_the_pair_means_no_reading(reading: int, rounded: int) -> None:
+    """One word at its placeholder alone is not enough: 450 can be a real reading."""
+    assert layout.decode(_room(reading, rounded)).room_temperature == reading
+
+
+def test_no_room_temperature_until_both_words_are_known() -> None:
+    assert layout.decode({}).room_temperature is None
+    for missing in (0x0116, 0x0117, 0x0128, 0x0129):
+        memory = _room(470, 520)
+        del memory[missing]
+        assert layout.decode(memory).room_temperature is None

@@ -64,6 +64,7 @@ TEMPERATURE = "number.steam_shower_target_temperature"
 PHASE = "sensor.steam_shower_phase"
 LEFT = "sensor.steam_shower_minutes_left"
 FIRMWARE = "sensor.steam_shower_firmware"
+ROOM = "sensor.steam_shower_room_temperature"
 
 
 async def wait_for(condition: Callable[[], object], what: str, timeout: float = 10) -> None:
@@ -122,8 +123,9 @@ async def session(hass: HomeAssistant, fake: FakeModule) -> None:
     states = {s.entity_id: s.state for s in hass.states.async_all()}
     for name, value in sorted(states.items()):
         print(f"  {name:48s} {value}")
-    assert len(states) == 9, "nine enabled at install; aroma and chroma disabled"
+    assert len(states) == 10, "ten enabled at install; aroma and chroma disabled"
     assert states[STEAM] == "off"
+    assert states[ROOM] == "unknown", "no room temperature without a session"
     assert states[FIRMWARE] == "MrSteam 90 v11.0"
     device = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)[0]
     print(f"device: {device.manufacturer}, {device.model}, software {device.sw_version}")
@@ -168,10 +170,15 @@ async def session(hass: HomeAssistant, fake: FakeModule) -> None:
     await wait_for(lambda: state(hass, PHASE) == "drain_pending", "drain pending")
     print(f"stopped: phase {state(hass, PHASE)}, minutes shown {state(hass, MINUTES)}")
 
+    fake.set_room_temperature(523)  # 84.3 °F, 29.1 °C
     fake.wall_start(minutes=30)
     await wait_for(lambda: state(hass, MINUTES) == "30", "a wall session shown")
+    await wait_for(lambda: state(hass, ROOM) != "unknown", "a room temperature")
+    print(f"room temperature during the wall session: {float(state(hass, ROOM)):.1f}")
     fake.wall_stop()
     await wait_for(lambda: state(hass, STEAM) == "off", "wall stop")
+    fake.advance(1)
+    await wait_for(lambda: state(hass, ROOM) == "unknown", "no room temperature after off")
     print("a session at the wall control: shown, not policed")
 
     fake.silent = True
