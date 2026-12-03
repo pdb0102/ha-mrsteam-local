@@ -26,7 +26,7 @@ def test_manifest() -> None:
     manifest = _load("manifest.json")
     assert manifest["domain"] == DOMAIN == "mrsteam_local"
     assert manifest["name"] == "Mr. Steam (local)"
-    assert manifest["version"] == "0.1.0"
+    assert manifest["version"] == "0.1.1"
     assert manifest["iot_class"] == "local_push"
     assert manifest["config_flow"] is True
     assert manifest["dhcp"] == [{"hostname": "intouch2*"}]
