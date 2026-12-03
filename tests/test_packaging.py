@@ -31,7 +31,7 @@ def test_manifest() -> None:
     assert manifest["config_flow"] is True
     assert manifest["dhcp"] == [{"hostname": "intouch2*"}]
     assert manifest["requirements"] == []
-    assert manifest["codeowners"] == []
+    assert manifest["codeowners"] == ["@pdb0102"]
 
 
 def test_hacs_and_licence() -> None:

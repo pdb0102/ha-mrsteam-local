@@ -1,7 +1,7 @@
 {
   "domain": "mrsteam_local",
   "name": "Mr. Steam (local)",
-  "codeowners": [],
+  "codeowners": ["@pdb0102"],
   "config_flow": true,
   "dhcp": [
     {

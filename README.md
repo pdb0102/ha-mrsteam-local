@@ -34,7 +34,7 @@ it, start one.
 - It doesn't replace the wall control, and it doesn't police it. Sessions started at the
   wall control or in the app are shown as they are.
 - It isn't for hot tubs. In.touch2 hot tubs speak the same protocol but use different
-  byte layouts, and a community integration ("Gecko", available through HACS) already
+  byte layouts, and a community integration ("Gecko", available through HACS/Marketplace) already
   covers them. This integration turns a hot tub module away.
 - It uses no code from that community library, which is GPL-licensed. It does use some
   of the byte meanings published there, as facts; the byte table below marks which.
@@ -58,7 +58,7 @@ it, start one.
 
 ## Installation
 
-**With HACS** (the Home Assistant Community Store): add this repository as a custom
+**With HACS/Marketplace** (the Home Assistant Community Store): add this repository as a custom
 repository (type "Integration"), install "Mr. Steam (local)", and restart Home Assistant.
 
 **By hand:** copy `custom_components/mrsteam_local` to `/config/custom_components/` and
