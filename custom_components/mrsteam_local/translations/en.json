@@ -1,0 +1,172 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Add a Mr. Steam steam generator",
+        "description": "Set up a Mr. Steam steam generator that has a SteamLinx module. Home Assistant talks to the module over your local network (UDP port 10022), with no account or cloud involved. This integration is not made or supported by Mr. Steam or Gecko Alliance.",
+        "data": {
+          "host": "Host"
+        },
+        "data_description": {
+          "host": "The hostname or IP address of the SteamLinx module, for example 192.0.2.57. Its DHCP hostname starts with \"intouch2\"."
+        }
+      },
+      "name": {
+        "title": "Name the steam shower",
+        "description": "Found \"{module_name}\" at {host} (structure files {files}). The name you choose becomes the device name in Home Assistant, and your entity IDs are based on it. Home Assistant can't start the steam until you allow it in the integration's options.",
+        "data": {
+          "name": "Name"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "No SteamLinx module is responding at this address.",
+      "invalid_host": "That isn't a valid hostname or IP address.",
+      "not_mrsteam": "This in.touch2 module doesn't control a Mr. Steam steam generator. For in.touch2 hot tubs, use the community Gecko integration instead."
+    },
+    "abort": {
+      "already_configured": "This steam shower is already set up.",
+      "cannot_connect": "The module isn't responding.",
+      "not_mrsteam": "This in.touch2 module doesn't control a Mr. Steam steam generator. For in.touch2 hot tubs, use the community Gecko integration instead.",
+      "wrong_device": "A different module is responding at this address."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "What Home Assistant can do with {name}",
+        "description": "Mr. Steam's manual says: \"Limit your use of steam to 10-15 minutes until you are certain of your body's reaction.\" An automation can start the steam room while someone is inside, or while nobody is watching it. The unit's own limits are {unit_max_minutes} minutes and {unit_min_temperature} to {unit_max_temperature}. Whatever the unit allows, Home Assistant never sets more than 60 minutes or 46.1 °C (115 °F). At 120 °F, the unit sounds its alarm.",
+        "data": {
+          "max_minutes": "Maximum session length (minutes)",
+          "max_temperature": "Maximum temperature",
+          "may_start": "Allow Home Assistant to start the steam shower"
+        },
+        "data_description": {
+          "max_minutes": "Defaults to 15. It can go up to the unit's own maximum, but never above 60.",
+          "max_temperature": "Defaults to 43.3 °C (110 °F), the unit's factory setting. Enter it in °C with one decimal place (or in whole °F); it's rounded to the nearest step the unit supports (a tenth of a °F). It must stay within the unit's own range and never above 46.1 °C (115 °F).",
+          "may_start": "Off by default. While it's off, Home Assistant can still stop the steam and adjust a running session within the limits above."
+        }
+      }
+    },
+    "error": {
+      "minutes_out_of_range": "Enter a number of minutes between 2 and the unit's own maximum, but no more than 60.",
+      "temperature_out_of_range": "Enter a temperature within the unit's own range, but no higher than 46.1 °C (115 °F)."
+    },
+    "abort": {
+      "not_connected": "The steam shower isn't connected. Its limits are read from the unit, so you can only change these options while it's responding.",
+      "unit_limits_invalid": "The unit is reporting limits that don't make sense (its maximum session length, or its lowest and highest temperature), so Home Assistant won't write any minutes or temperature to it. Please send the diagnostics to the integration's issue tracker."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "autoflush_pending": {
+        "name": "AutoFlush pending"
+      },
+      "problem": {
+        "name": "Problem",
+        "state_attributes": {
+          "error_flags": {
+            "name": "Error flags"
+          },
+          "errors": {
+            "name": "Errors"
+          }
+        }
+      },
+      "water": {
+        "name": "Water"
+      }
+    },
+    "number": {
+      "minutes": {
+        "name": "Minutes"
+      },
+      "target_temperature": {
+        "name": "Target temperature"
+      }
+    },
+    "sensor": {
+      "firmware": {
+        "name": "Firmware"
+      },
+      "minutes_left": {
+        "name": "Minutes left"
+      },
+      "phase": {
+        "name": "Phase",
+        "state": {
+          "at_temperature": "At temperature",
+          "drain_pending": "Drain pending",
+          "filling": "Filling",
+          "heating": "Heating",
+          "off": "Off"
+        }
+      }
+    },
+    "switch": {
+      "aroma": {
+        "name": "Aroma"
+      },
+      "chroma": {
+        "name": "Chroma"
+      }
+    }
+  },
+  "exceptions": {
+    "busy": {
+      "message": "The steam shower is still busy with the previous command (starting takes a few seconds). Nothing was sent, and nothing will be sent later. Please try again."
+    },
+    "cannot_connect": {
+      "message": "The steam shower at {host} isn't responding."
+    },
+    "may_start_off": {
+      "message": "Home Assistant isn't allowed to start {name}. To change that, turn on \"Allow Home Assistant to start the steam shower\" in the integration's options (Settings, Devices & services, Mr. Steam (local), Configure)."
+    },
+    "not_connected": {
+      "message": "The steam shower isn't connected. Nothing was sent, and nothing will be sent later."
+    },
+    "not_mrsteam": {
+      "message": "This module doesn't control a Mr. Steam steam generator."
+    },
+    "start_failed": {
+      "message": "The steam shower did not confirm the {step}, so Home Assistant turned it off again."
+    },
+    "start_failed_off_unconfirmed": {
+      "message": "The steam shower did not confirm the {step}, nor did it confirm being turned off again. Its own timer will end the session."
+    },
+    "start_refused_not_connected": {
+      "message": "The steam shower isn't connected. Nothing was sent, and nothing will be sent later."
+    },
+    "start_refused_read_only": {
+      "message": "Home Assistant doesn't recognize this unit's byte layout, so it only reads from the unit. See the repair notice."
+    },
+    "start_refused_tempoflex": {
+      "message": "After a warm-up that ends without anyone touching the wall control, the steam shower won't accept remote starts for 30 minutes. You can still start it at the wall control."
+    },
+    "start_refused_unit_problem": {
+      "message": "The steam shower is reporting a problem ({flags}), so it wasn't started."
+    },
+    "start_stopped_elsewhere": {
+      "message": "The steam shower was turned off at the wall control (or from another app) while Home Assistant was starting it, so Home Assistant sent nothing further."
+    },
+    "steam_off": {
+      "message": "This is only available while the steam is on."
+    },
+    "value_refused": {
+      "message": "That value isn't allowed: {error}. Nothing was sent to the steam shower."
+    },
+    "write_failed": {
+      "message": "The steam shower did not confirm the change: {error}."
+    },
+    "wrong_module": {
+      "message": "A different module is responding at {host}, so Home Assistant won't send it anything."
+    }
+  },
+  "issues": {
+    "unknown_layout": {
+      "title": "{name} has unrecognized firmware and is read-only",
+      "description": "The module reports the structure files {files}, but this integration only knows {known}. Home Assistant reads the unit but never writes to it, and the values it shows may be wrong. To help get this firmware supported, please download the diagnostics (on the device page, choose Download diagnostics from the three-dot menu) and send them to the integration's issue tracker."
+    }
+  }
+}

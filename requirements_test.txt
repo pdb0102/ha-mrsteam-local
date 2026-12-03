@@ -1,0 +1,7 @@
+# Test environment for the Mr. Steam (local) integration. Not shipped:
+# the integration itself needs nothing but Home Assistant.
+# The plugin pins the Home Assistant version the tests run on:
+# 0.13.375 brings Home Assistant 2026.10.4. It was the newest on PyPI on
+# 2026-12-02. Needs Python 3.14.
+pytest-homeassistant-custom-component==0.13.375
+ruff==0.17.6
