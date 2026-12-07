@@ -385,6 +385,11 @@ class Intouch2Client:
         self._doubted: dict[int, int] = {}
         self._status_known = False
         self._config_known = False
+        # The room temperature words count as a reading only once they have
+        # been seen to change while the steam is on (DESIGN section 6): the
+        # unit can keep the last reading of a session that ended.
+        self._room_live = False
+        self._room_at_rest: int | None = None  # the words while off or not connected
         self._ping_answers = 0
         self._last_ping_answer: float | None = None
         self._resync_soon = False
@@ -421,7 +426,9 @@ class Intouch2Client:
 
     def snapshot(self) -> layout.Status:
         """The blocks as last told by the module, decoded."""
-        return layout.decode(self._memory, config_known=self._config_known)
+        return layout.decode(
+            self._memory, config_known=self._config_known, room_live=self._room_live
+        )
 
     def block(self, start: int, length: int) -> bytes:
         """Raw bytes as last told by the module (for diagnostics)."""
@@ -748,6 +755,7 @@ class Intouch2Client:
                 if result is not None and not self._in_doubt(start, result, asked):
                     self.stats.reads += 1
                     changed = self._apply(start, result, number=asked, pushed=False)
+                    self._follow_room()
                     self._check_watches()
                     if changed:
                         self._call_listeners()
@@ -1371,6 +1379,7 @@ class Intouch2Client:
         changed = False
         for address, two in entries:
             changed |= self._apply(address, two, number=self._message_number, pushed=True)
+        self._follow_room()
         self._check_watches()
         if changed:
             self._call_listeners()
@@ -1403,6 +1412,22 @@ class Intouch2Client:
                     self._steam_push = (number, value)
         return changed
 
+    def _follow_room(self) -> None:
+        """Whether the room temperature words hold a reading of the running session.
+
+        Called after every push or read that was stored, and when the
+        connection comes or goes. While the steam is off, or the module is
+        not answering, there is no reading, and the words are remembered as
+        they are. While it is on, they count from the first time they differ
+        from that, until the steam goes off or the module is lost.
+        """
+        status = layout.decode(self._memory)
+        if not (self.connected and status.steam_on):
+            self._room_live = False
+            self._room_at_rest = status.room_temperature
+        elif status.room_temperature != self._room_at_rest:
+            self._room_live = True
+
     # -- small helpers ------------------------------------------------------------------------------------
 
     def _set_connected(self, connected: bool) -> None:
@@ -1419,6 +1444,7 @@ class Intouch2Client:
                     "Lost %s: the session started here is no longer taken as ours", self.host
                 )
                 self._session_ours = False
+        self._follow_room()
         self._notify()
         self._call_listeners()
 

@@ -519,3 +519,23 @@ async def test_placeholders_after_the_timer_ends_the_session(fake: FakeModule) -
     fake.advance(600 + 2)
     assert not fake.steam_on
     assert room(fake) == PLACEHOLDERS
+
+
+async def test_a_unit_that_keeps_the_last_reading_after_off(fake: FakeModule, raw: Raw) -> None:
+    # The reference unit did both: placeholders one second after one off, and
+    # the last reading kept for over an hour after the next.
+    fake.room_reset_delay = None
+    await raw.ask(fake, b"APING", b"APING")
+    fake.wall_start()
+    fake.set_room_temperature(487)
+    fake.wall_stop()
+    fake.advance(3600)
+    assert room(fake) == (487, 540), "the reading of the session that ended"
+    # The next session, started by a write: still that old reading.
+    fake.set_room_temperature(470)
+    await raw.ask(fake, spack(STEAM, 1, 1), b"PACKS")
+    fake.advance(60)
+    assert fake.steam_on
+    assert room(fake) == (487, 540)
+    fake.wall_button()
+    assert room(fake) == (470, 520), "live again once someone uses the control"

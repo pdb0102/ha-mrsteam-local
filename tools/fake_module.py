@@ -23,9 +23,12 @@ What it does:
   and ``wall_aroma`` or ``wall_chroma`` while on): the control is then
   "engaged" (``control_engaged``). While it is, 0x0128 shows ``room_reading``
   (set it with ``set_room_temperature``) and 0x0116 =
-  round((0x0128 + 50) / 10) * 10. About a second after every off
-  (``room_reset_delay``) both go back to the placeholders. A session started
-  by a write stays at the placeholders until someone presses a button.
+  round((0x0128 + 50) / 10) * 10. About a second after an off
+  (``room_reset_delay``) both go back to the placeholders; with
+  ``room_reset_delay = None`` they keep the last reading instead, as the
+  reference unit has also done. A session started by a write shows no new
+  reading until someone presses a button: the placeholders, or the reading
+  that was kept.
 * **The TempoFlex rule**: a remote start that nobody continues at the control
   ends after 10 minutes; remote starts are then refused for 30 minutes,
   unless someone starts at the docked control. A refused start is answered
@@ -207,7 +210,7 @@ class FakeModule:
         chroma_reaches_generator: bool = True,
         drain_pending_at_start: bool = False,
         whole_fahrenheit_only: bool = False,
-        room_reset_delay: float = 1.0,
+        room_reset_delay: float | None = 1.0,
     ) -> None:
         if host not in ("127.0.0.1", "::1"):
             raise ValueError("the stand-in module listens on loopback only")
@@ -482,7 +485,7 @@ class FakeModule:
         self.memory[FLAGS] |= WATER
         self.memory[OUTPUTS] = DRAIN
         self._drain_release_at = at + self.autoflush_delay
-        self._room_reset_at = at + self.room_reset_delay
+        self._room_reset_at = None if self.room_reset_delay is None else at + self.room_reset_delay
         if reason == "warm-up":
             self.lockout_until = at + 1800
         self.session = None
@@ -542,8 +545,8 @@ class FakeModule:
             self._set_word(ROOM, reading)
             self._set_word(ROOM_ROUNDED, round((reading + 50) / 10) * 10)
             return
-        if self._room_reset_at is not None and now < self._room_reset_at:
-            return  # the last reading stays for about a second after off
+        if self._room_reset_at is None or now < self._room_reset_at:
+            return  # the last reading stays: for about a second after off, or for good
         self._room_reset_at = None
         self._set_word(ROOM, ROOM_PLACEHOLDER)
         self._set_word(ROOM_ROUNDED, ROOM_ROUNDED_PLACEHOLDER)

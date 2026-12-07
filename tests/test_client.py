@@ -614,3 +614,109 @@ def test_default_timing_is_the_designs() -> None:
     assert timing.packs_timeout == 2
     assert timing.write_tries == 3
     assert wire.PORT == 10022
+
+
+# -- the room temperature: a reading counts only once it changes while the steam is on --
+# (DESIGN section 6: the unit can keep the last reading of a session that ended)
+
+ROOM = layout.ROOM_TEMPERATURE
+
+
+def room(client: Intouch2Client) -> int | None:
+    return client.snapshot().room_temperature
+
+
+def room_word(client: Intouch2Client) -> int:
+    return int.from_bytes(client.block(ROOM, 2), "big")
+
+
+async def test_a_reading_that_comes_with_the_start_counts(
+    fake: FakeModule, make_client: MakeClient
+) -> None:
+    client = await make_client()
+    fake.set_room_temperature(523)
+    fake.wall_start()  # on and the reading arrive in one push
+    await wait_for(lambda: client.snapshot().steam_on)
+    assert room(client) == 523
+
+
+async def test_no_reading_while_off_even_when_the_unit_keeps_it(
+    fake: FakeModule, make_client: MakeClient
+) -> None:
+    fake.room_reset_delay = None  # the unit keeps the last reading after off
+    client = await make_client()
+    fake.wall_start()
+    fake.set_room_temperature(487)
+    await wait_for(lambda: room(client) == 487)
+    fake.wall_stop()
+    await wait_for(lambda: not client.snapshot().steam_on)
+    fake.advance(3600)
+    await asyncio.sleep(0.05)
+    assert room_word(client) == 487, "the unit still holds the old reading"
+    assert room(client) is None
+
+
+async def test_a_kept_reading_is_no_reading_in_the_next_session(
+    fake: FakeModule, make_client: MakeClient
+) -> None:
+    fake.room_reset_delay = None
+    client = await make_client()
+    fake.wall_start()
+    fake.set_room_temperature(487)
+    await wait_for(lambda: room(client) == 487)
+    fake.wall_stop()
+    await wait_for(lambda: not client.snapshot().steam_on)
+    # Started from here: nobody is at the control, the old reading stays.
+    fake.set_room_temperature(470)
+    assert await client.start_session(12, 760) is True
+    fake.advance(120)
+    await wait_for(lambda: client.snapshot().minutes_left == 10)
+    assert room_word(client) == 487
+    assert room(client) is None
+    fake.wall_button()  # someone uses the control: the reading changes
+    await wait_for(lambda: room(client) == 470)
+
+
+async def test_a_reading_found_at_connect_counts_once_it_changes(
+    fake: FakeModule, make_client: MakeClient
+) -> None:
+    fake.wall_start()
+    fake.set_room_temperature(487)
+    client = await make_client()  # the session is already running
+    assert client.snapshot().steam_on
+    assert room_word(client) == 487
+    assert room(client) is None, "it may be the reading of an earlier session"
+    fake.set_room_temperature(488)
+    await wait_for(lambda: room(client) == 488)
+
+
+async def test_a_lost_connection_forgets_that_the_reading_was_live(
+    fake: FakeModule, make_client: MakeClient
+) -> None:
+    client = await make_client()
+    fake.wall_start()
+    fake.set_room_temperature(487)
+    await wait_for(lambda: room(client) == 487)
+    fake.silent = True
+    await wait_for(lambda: not client.connected, what="lost")
+    fake.silent = False
+    await wait_for(lambda: client.connected, what="connected again")
+    assert client.snapshot().steam_on
+    assert room(client) is None, "the session may be another one by now"
+    fake.set_room_temperature(490)
+    await wait_for(lambda: room(client) == 490)
+
+
+async def test_a_reading_change_tells_the_listeners(
+    fake: FakeModule, make_client: MakeClient
+) -> None:
+    fake.wall_start()
+    fake.set_room_temperature(487)
+    client = await make_client()
+    seen: list[int | None] = []
+    client.add_listener(lambda: seen.append(room(client)))
+    fake.set_room_temperature(488)
+    await wait_for(lambda: 488 in seen)
+    fake.wall_stop()
+    await wait_for(lambda: not client.snapshot().steam_on)
+    assert seen[-1] is None
