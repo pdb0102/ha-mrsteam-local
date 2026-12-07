@@ -47,8 +47,10 @@ SENSORS: tuple[MrSteamSensorDescription, ...] = (
     ),
     MrSteamSensorDescription(
         # The wall control's own reading. The unit has one only during a
-        # session, once someone has pressed a button at the control, and drops
-        # it about a second after every off: unknown the rest of the time.
+        # session, once someone has pressed a button at the control. It can
+        # keep that reading after the off, so the client gives one only while
+        # the steam is on and the reading has changed (DESIGN section 6):
+        # unknown the rest of the time.
         key="room_temperature",
         translation_key="room_temperature",
         device_class=SensorDeviceClass.TEMPERATURE,

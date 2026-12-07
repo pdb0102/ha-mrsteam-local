@@ -2,12 +2,14 @@
 
 The unit has a reading only while a session runs and someone has pressed a
 button at the wall control during it. The rest of the time both room
-temperature words hold placeholders, and the sensor is unknown.
+temperature words hold placeholders, or the last reading of a session that
+ended, and the sensor is unknown: it shows a reading only while the steam is
+on, and only once the reading has changed during that session.
 """
 
 from __future__ import annotations
 
-from homeassistant.const import STATE_ON, STATE_UNKNOWN, UnitOfTemperature
+from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
@@ -140,3 +142,39 @@ async def test_the_placeholder_pair_is_never_a_reading(
     await wait_state(hass, ROOM_TEMPERATURE, STATE_UNKNOWN)
     fake.set_room_temperature(451)
     await wait_celsius(hass, 451)
+
+
+async def test_unknown_at_off_when_the_unit_keeps_the_reading(
+    hass: HomeAssistant, setup_steam: SetupSteam, fake: FakeModule
+) -> None:
+    fake.room_reset_delay = None  # the unit keeps the last reading after off
+    await setup_steam()
+    fake.wall_start()
+    fake.set_room_temperature(487)
+    await wait_celsius(hass, 487)
+    fake.wall_stop()
+    await wait_state(hass, STEAM, STATE_OFF)
+    fake.advance(3600)
+    assert fake.word(0x0128) == 487, "the unit still holds the old reading"
+    assert state(hass, ROOM_TEMPERATURE) == STATE_UNKNOWN
+
+
+async def test_a_kept_reading_stays_unknown_in_a_start_from_home_assistant(
+    hass: HomeAssistant, setup_steam: SetupSteam, fake: FakeModule
+) -> None:
+    fake.room_reset_delay = None
+    await setup_steam(options=MAY_START)
+    fake.wall_start()
+    fake.set_room_temperature(487)
+    await wait_celsius(hass, 487)
+    fake.wall_stop()
+    await wait_state(hass, STEAM, STATE_OFF)
+    fake.set_room_temperature(470)  # the room now; nobody is at the control
+    await hass.services.async_call("switch", "turn_on", {"entity_id": STEAM}, blocking=True)
+    await wait_state(hass, STEAM, STATE_ON)
+    fake.advance(300)
+    await wait_state(hass, MINUTES_LEFT, "10")  # 15 minutes, 5 of them gone
+    assert fake.word(0x0128) == 487
+    assert state(hass, ROOM_TEMPERATURE) == STATE_UNKNOWN
+    fake.wall_button()
+    await wait_celsius(hass, 470)

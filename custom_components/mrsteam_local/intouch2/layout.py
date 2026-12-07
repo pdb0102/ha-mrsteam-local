@@ -383,8 +383,9 @@ class Status:
     versions: bytes
     unit_min_temperature: int | None  # raw; None while the config block is unknown
     unit_max_temperature: int | None
-    # raw; None while the wall control has no live reading (the placeholders),
-    # or while the bytes are not known yet
+    # raw; None while the wall control has no live reading (the placeholders,
+    # or a reading not seen to change in the running session), or while the
+    # bytes are not known yet
     room_temperature: int | None
 
     @property
@@ -480,8 +481,15 @@ def _room_temperature(memory: Mapping[int, int]) -> int | None:
     return reading
 
 
-def decode(memory: Mapping[int, int], *, config_known: bool = True) -> Status:
-    """Decode the blocks from a memory map (address → byte)."""
+def decode(
+    memory: Mapping[int, int], *, config_known: bool = True, room_live: bool = True
+) -> Status:
+    """Decode the blocks from a memory map (address → byte).
+
+    ``room_live``: the room temperature words hold a reading of the running
+    session. The words cannot tell: the unit can keep the last reading of a
+    session that ended. Whoever follows the session knows (the client does).
+    """
     return Status(
         steam=_byte(memory, STEAM),
         aroma=_byte(memory, AROMA),
@@ -500,7 +508,7 @@ def decode(memory: Mapping[int, int], *, config_known: bool = True) -> Status:
         versions=bytes(_byte(memory, VERSIONS + i) for i in range(VERSIONS_LENGTH)),
         unit_min_temperature=_word(memory, UNIT_MIN_TEMPERATURE) if config_known else None,
         unit_max_temperature=_word(memory, UNIT_MAX_TEMPERATURE) if config_known else None,
-        room_temperature=_room_temperature(memory),
+        room_temperature=_room_temperature(memory) if room_live else None,
     )
 
 
